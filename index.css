@@ -1,0 +1,406 @@
+import { useState, useEffect, useCallback } from "react";
+
+const STORAGE_KEY = "gratitude-journal-v1";
+
+const MONTHS_FR = ["Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"];
+const DAYS_FR = ["L","M","M","J","V","S","D"];
+
+const moodConfig = {
+  green:  { label: "Belle journée",    emoji: "🌿", color: "#4ade80", bg: "#f0fdf4", border: "#86efac" },
+  yellow: { label: "Journée moyenne",  emoji: "🌤", color: "#facc15", bg: "#fefce8", border: "#fde68a" },
+  red:    { label: "Journée difficile",emoji: "🌧", color: "#f87171", bg: "#fef2f2", border: "#fca5a5" },
+};
+
+function toKey(date) {
+  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+}
+function getTodayKey() { return toKey(new Date()); }
+
+function keyToLabel(key) {
+  const [y,m,d] = key.split("-").map(Number);
+  return new Date(y,m-1,d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+}
+
+function getDaysInMonth(y,m) { return new Date(y,m+1,0).getDate(); }
+function getFirstDow(y,m) { const d=new Date(y,m,1).getDay(); return d===0?6:d-1; }
+
+const EMPTY_ENTRY = () => ({ gratitudes:["","",""], mood:null, highlight:"" });
+
+function loadEntries() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch { return {}; }
+}
+
+function saveEntries(entries) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(entries)); } catch {}
+}
+
+export default function GratitudeJournal() {
+  const [entries, setEntries]         = useState(loadEntries);
+  const [view, setView]               = useState("journal");
+  const [editKey, setEditKey]         = useState(getTodayKey());
+  const [selectedDay, setSelectedDay] = useState(null);
+  const [calMonth, setCalMonth]       = useState(() => {
+    const d = new Date(); return { year: d.getFullYear(), month: d.getMonth() };
+  });
+
+  function updateEntry(key, patch) {
+    setEntries(prev => {
+      const existing = prev[key] ?? EMPTY_ENTRY();
+      const updated  = { ...existing, ...patch };
+      const next     = { ...prev, [key]: updated };
+      saveEntries(next);
+      return next;
+    });
+  }
+
+  function setGratitude(key, i, val) {
+    setEntries(prev => {
+      const existing = prev[key] ?? EMPTY_ENTRY();
+      const g = [...existing.gratitudes];
+      g[i] = val;
+      const updated = { ...existing, gratitudes: g };
+      const next    = { ...prev, [key]: updated };
+      saveEntries(next);
+      return next;
+    });
+  }
+
+  const entry    = entries[editKey] ?? EMPTY_ENTRY();
+  const isSaved  = entry.mood && entry.gratitudes.some(g => g.trim()) && entry.highlight?.trim();
+  const todayKey = getTodayKey();
+
+  const { year, month } = calMonth;
+  const cells = Array(getFirstDow(year, month)).fill(null)
+    .concat(Array.from({ length: getDaysInMonth(year, month) }, (_, i) => i + 1));
+
+  function prevMonth() { setCalMonth(p => p.month === 0 ? { year: p.year-1, month: 11 } : { year: p.year, month: p.month-1 }); }
+  function nextMonth() { setCalMonth(p => p.month === 11 ? { year: p.year+1, month: 0  } : { year: p.year, month: p.month+1 }); }
+
+  return (
+    <div style={{ minHeight:"100vh", background:"#faf7f2", display:"flex", flexDirection:"column", alignItems:"center", padding:"32px 16px" }}>
+
+      {/* Header */}
+      <div style={{ textAlign:"center", marginBottom:32 }}>
+        <div style={{ fontSize:12, letterSpacing:6, color:"#a8926f", textTransform:"uppercase", marginBottom:8, fontFamily:"'Lato',sans-serif", fontWeight:300 }}>
+          Journal de gratitude
+        </div>
+        <h1 style={{ margin:0, fontSize:38, fontWeight:300, color:"#3d2b1f", letterSpacing:2 }}>
+          ✦ Chaque jour compte
+        </h1>
+        <div style={{ height:1, width:80, background:"linear-gradient(90deg,transparent,#d4a96a,transparent)", margin:"16px auto 0" }}/>
+      </div>
+
+      {/* Tabs */}
+      <div style={{ display:"flex", background:"#ede8e0", borderRadius:40, padding:4, marginBottom:32, boxShadow:"0 1px 4px #d4b89a44" }}>
+        {[["journal","✍ Aujourd'hui"],["calendar","📅 Calendrier"]].map(([v,label]) => (
+          <button key={v} onClick={() => { setView(v); if (v==="journal") setEditKey(todayKey); }} style={{
+            padding:"9px 26px", borderRadius:40, border:"none", cursor:"pointer",
+            background: view===v ? "#fff" : "transparent",
+            color: view===v ? "#3d2b1f" : "#a8926f",
+            fontSize:14, fontWeight: view===v ? 600 : 400,
+            boxShadow: view===v ? "0 1px 6px #d4b89a55" : "none",
+            transition:"all 0.2s",
+          }}>{label}</button>
+        ))}
+      </div>
+
+      {view === "journal" ? (
+        <JournalView
+          editKey={editKey}
+          entry={entry}
+          isSaved={!!isSaved}
+          todayKey={todayKey}
+          updateEntry={updateEntry}
+          setGratitude={setGratitude}
+        />
+      ) : (
+        <CalendarView
+          entries={entries}
+          year={year} month={month}
+          cells={cells}
+          todayKey={todayKey}
+          prevMonth={prevMonth}
+          nextMonth={nextMonth}
+          onDayClick={setSelectedDay}
+        />
+      )}
+
+      {selectedDay && (
+        <DayModal
+          dayKey={selectedDay}
+          entry={entries[selectedDay] ?? EMPTY_ENTRY()}
+          todayKey={todayKey}
+          onClose={() => setSelectedDay(null)}
+          onEdit={() => { setView("journal"); setEditKey(selectedDay); setSelectedDay(null); }}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ── Journal View ── */
+function JournalView({ editKey, entry, isSaved, todayKey, updateEntry, setGratitude }) {
+  const isToday = editKey === todayKey;
+  return (
+    <div style={{ width:"100%", maxWidth:540 }}>
+      <div style={{ textAlign:"center", fontSize:13, color:"#a8926f", letterSpacing:3,
+        textTransform:"uppercase", marginBottom:28, display:"flex", alignItems:"center", justifyContent:"center", gap:10,
+        fontFamily:"'Lato',sans-serif", fontWeight:300 }}>
+        {keyToLabel(editKey)}
+        {!isToday && <span style={{ fontSize:11, background:"#fef3e2", color:"#d4a96a", padding:"2px 10px", borderRadius:20 }}>passé</span>}
+      </div>
+
+      <Section title="Comment s'est passée cette journée ?">
+        <div style={{ display:"flex", gap:12, justifyContent:"center", flexWrap:"wrap" }}>
+          {Object.entries(moodConfig).map(([key, cfg]) => (
+            <button key={key} onClick={() => updateEntry(editKey, { mood: key })} style={{
+              flex:"1 1 120px", padding:"14px 10px", borderRadius:18,
+              border:`2px solid ${entry.mood===key ? cfg.color : "#e5ddd3"}`,
+              background: entry.mood===key ? cfg.bg : "#fff",
+              cursor:"pointer", transition:"all 0.2s",
+              boxShadow: entry.mood===key ? `0 0 0 3px ${cfg.color}33` : "none",
+              display:"flex", flexDirection:"column", alignItems:"center", gap:6,
+            }}>
+              <span style={{ fontSize:28 }}>{cfg.emoji}</span>
+              <span style={{ fontSize:12, color:"#7a6455" }}>{cfg.label}</span>
+              {entry.mood===key && <div style={{ width:7, height:7, borderRadius:"50%", background:cfg.color }}/>}
+            </button>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Mes 3 gratitudes ✦">
+        <div style={{ display:"flex", flexDirection:"column", gap:14 }}>
+          {entry.gratitudes.map((g, i) => (
+            <div key={i} style={{ display:"flex", alignItems:"flex-start", gap:12 }}>
+              <div style={{ width:28, height:28, borderRadius:"50%",
+                background:"linear-gradient(135deg,#d4a96a,#e8c99a)",
+                display:"flex", alignItems:"center", justifyContent:"center",
+                color:"#fff", fontSize:13, fontWeight:700, flexShrink:0, marginTop:2 }}>{i+1}</div>
+              <textarea value={g} onChange={e => setGratitude(editKey, i, e.target.value)}
+                placeholder={["Je suis reconnaissant·e pour…","Aujourd'hui j'apprécie…","Une belle chose que j'ai vécue…"][i]}
+                rows={2} style={taStyle}
+                onFocus={e => e.target.style.borderColor="#d4a96a"}
+                onBlur={e  => e.target.style.borderColor="#e5ddd3"}/>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Le moment que j'ai le plus apprécié 🌸">
+        <textarea value={entry.highlight ?? ""} onChange={e => updateEntry(editKey, { highlight: e.target.value })}
+          placeholder="Décris ce moment précieux…" rows={4}
+          style={{ ...taStyle, width:"100%", boxSizing:"border-box" }}
+          onFocus={e => e.target.style.borderColor="#d4a96a"}
+          onBlur={e  => e.target.style.borderColor="#e5ddd3"}/>
+      </Section>
+
+      <div style={{ textAlign:"center", marginTop:10, fontSize:13, fontFamily:"'Lato',sans-serif", fontWeight:300,
+        color: isSaved ? "#4ade80" : "#c4b5a5", transition:"color 0.3s" }}>
+        {isSaved ? "✓ Sauvegardé dans ton navigateur" : "Complète tous les champs pour sauvegarder"}
+      </div>
+    </div>
+  );
+}
+
+/* ── Calendar View ── */
+function CalendarView({ entries, year, month, cells, todayKey, prevMonth, nextMonth, onDayClick }) {
+  return (
+    <div style={{ width:"100%", maxWidth:540 }}>
+      <div style={{ background:"#fff", borderRadius:24, padding:28, boxShadow:"0 2px 20px #d4b89a22", border:"1px solid #ede8e0" }}>
+
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:24 }}>
+          <button onClick={prevMonth} style={navBtn}>‹</button>
+          <span style={{ fontSize:20, color:"#3d2b1f", fontWeight:400, letterSpacing:2 }}>
+            {MONTHS_FR[month]} {year}
+          </span>
+          <button onClick={nextMonth} style={navBtn}>›</button>
+        </div>
+
+        <div style={{ display:"grid", gridTemplateColumns:"repeat(7,1fr)", gap:5, marginBottom:10 }}>
+          {DAYS_FR.map((d, i) => (
+            <div key={i} style={{ textAlign:"center", fontSize:10, color:"#a8926f", fontWeight:700,
+              letterSpacing:2, textTransform:"uppercase", padding:"4px 0", fontFamily:"'Lato',sans-serif" }}>{d}</div>
+          ))}
+        </div>
+
+        <div style={{ display:"grid", gridTemplateColumns:"repeat(7,1fr)", gap:5 }}>
+          {cells.map((day, i) => {
+            if (!day) return <div key={i}/>;
+            const key  = `${year}-${String(month+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+            const e    = entries[key];
+            const mood = e?.mood;
+            const cfg  = mood ? moodConfig[mood] : null;
+            const isToday = key === todayKey;
+            return (
+              <div key={i} onClick={() => onDayClick(key)} style={{
+                aspectRatio:"1", borderRadius:12,
+                background: cfg ? cfg.bg : "#f7f3ee",
+                border: isToday ? `2px solid #d4a96a` : `1.5px solid ${cfg ? cfg.border : "#ede8e0"}`,
+                display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:1,
+                cursor:"pointer",
+                boxShadow: isToday ? "0 0 0 3px #d4a96a22" : undefined,
+                transition:"transform 0.12s, box-shadow 0.12s",
+              }}
+              onMouseEnter={e => { e.currentTarget.style.transform="scale(1.1)"; e.currentTarget.style.boxShadow="0 3px 12px #d4b89a55"; }}
+              onMouseLeave={e => { e.currentTarget.style.transform="scale(1)";   e.currentTarget.style.boxShadow=isToday?"0 0 0 3px #d4a96a22":""; }}
+              >
+                <span style={{ fontSize:12, fontWeight: isToday ? 700 : 400, color: cfg ? cfg.color : "#a8926f" }}>{day}</span>
+                {mood && <span style={{ fontSize:14 }}>{cfg.emoji}</span>}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Legend */}
+        <div style={{ display:"flex", gap:16, justifyContent:"center",
+          marginTop:22, paddingTop:20, borderTop:"1px solid #ede8e0", flexWrap:"wrap" }}>
+          {Object.values(moodConfig).map(cfg => (
+            <div key={cfg.label} style={{ display:"flex", alignItems:"center", gap:6, fontSize:12, color:"#7a6455" }}>
+              <span style={{ fontSize:15 }}>{cfg.emoji}</span>{cfg.label}
+            </div>
+          ))}
+        </div>
+
+        {/* Stats */}
+        <div style={{ marginTop:16, background:"#faf7f2", borderRadius:16, padding:"14px 20px",
+          display:"flex", justifyContent:"space-around" }}>
+          {Object.entries(moodConfig).map(([key, cfg]) => {
+            const count = Object.values(entries).filter(e => e.mood===key).length;
+            return (
+              <div key={key} style={{ textAlign:"center" }}>
+                <div style={{ fontSize:22, fontWeight:600, color: cfg.color }}>{count}</div>
+                <div style={{ fontSize:10, color:"#a8926f", fontFamily:"'Lato',sans-serif", fontWeight:300 }}>{cfg.label.split(" ")[0]}</div>
+              </div>
+            );
+          })}
+          <div style={{ textAlign:"center" }}>
+            <div style={{ fontSize:22, fontWeight:600, color:"#d4a96a" }}>{Object.keys(entries).length}</div>
+            <div style={{ fontSize:10, color:"#a8926f", fontFamily:"'Lato',sans-serif", fontWeight:300 }}>Total</div>
+          </div>
+        </div>
+
+        <div style={{ textAlign:"center", marginTop:14, fontSize:11, color:"#c4b5a5", fontFamily:"'Lato',sans-serif" }}>
+          Clique sur n'importe quel jour pour voir ou écrire son entrée
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Day Modal ── */
+function DayModal({ dayKey, entry, todayKey, onClose, onEdit }) {
+  const cfg     = entry.mood ? moodConfig[entry.mood] : null;
+  const isEmpty = !entry.mood && !entry.gratitudes.some(g => g.trim()) && !entry.highlight?.trim();
+
+  return (
+    <div style={{ position:"fixed", inset:0, background:"#0006", display:"flex",
+      alignItems:"center", justifyContent:"center", zIndex:999, padding:16 }}
+      onClick={onClose}>
+      <div style={{ background:"#faf7f2", borderRadius:24, padding:30, maxWidth:500, width:"100%",
+        maxHeight:"85vh", overflowY:"auto", boxShadow:"0 12px 50px #0005", border:"1px solid #ede8e0" }}
+        onClick={e => e.stopPropagation()}>
+
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:22 }}>
+          <div>
+            <div style={{ fontSize:10, color:"#a8926f", letterSpacing:3, textTransform:"uppercase", marginBottom:5,
+              fontFamily:"'Lato',sans-serif", fontWeight:300 }}>
+              {dayKey===todayKey ? "Aujourd'hui" : "Entrée passée"}
+            </div>
+            <div style={{ fontSize:17, color:"#3d2b1f", fontWeight:400 }}>{keyToLabel(dayKey)}</div>
+          </div>
+          <button onClick={onClose} style={{ background:"none", border:"none", cursor:"pointer",
+            fontSize:22, color:"#a8926f", lineHeight:1, padding:4 }}>✕</button>
+        </div>
+
+        {isEmpty ? (
+          <div style={{ textAlign:"center", padding:"32px 0", color:"#c4b5a5", fontSize:16 }}>
+            <div style={{ fontSize:40, marginBottom:14 }}>📭</div>
+            Aucune entrée pour ce jour
+            <div style={{ marginTop:20 }}>
+              <button onClick={onEdit} style={editBtnStyle}>✏ Écrire cette entrée</button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {cfg && (
+              <div style={{ display:"inline-flex", alignItems:"center", gap:8,
+                background:cfg.bg, border:`1.5px solid ${cfg.border}`,
+                borderRadius:20, padding:"6px 16px", marginBottom:22, fontSize:14, color:"#5a4a3a" }}>
+                <span style={{ fontSize:20 }}>{cfg.emoji}</span>{cfg.label}
+              </div>
+            )}
+
+            {entry.gratitudes.some(g => g.trim()) && (
+              <div style={{ marginBottom:22 }}>
+                <ModalLabel>Gratitudes ✦</ModalLabel>
+                {entry.gratitudes.filter(g => g.trim()).map((g, i) => (
+                  <div key={i} style={{ display:"flex", gap:12, alignItems:"flex-start", marginBottom:12 }}>
+                    <div style={{ width:24, height:24, borderRadius:"50%",
+                      background:"linear-gradient(135deg,#d4a96a,#e8c99a)",
+                      display:"flex", alignItems:"center", justifyContent:"center",
+                      color:"#fff", fontSize:11, fontWeight:700, flexShrink:0, marginTop:2 }}>{i+1}</div>
+                    <p style={{ margin:0, fontSize:15, color:"#3d2b1f", lineHeight:1.7 }}>{g}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {entry.highlight?.trim() && (
+              <div style={{ marginBottom:24 }}>
+                <ModalLabel>Moment apprécié 🌸</ModalLabel>
+                <p style={{ margin:0, fontSize:15, color:"#3d2b1f", lineHeight:1.8,
+                  background:"#fff", borderRadius:14, padding:"14px 18px", border:"1px solid #ede8e0" }}>
+                  {entry.highlight}
+                </p>
+              </div>
+            )}
+
+            <button onClick={onEdit} style={editBtnStyle}>✏ Modifier cette entrée</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Section({ title, children }) {
+  return (
+    <div style={{ background:"#fff", borderRadius:20, padding:24, border:"1px solid #ede8e0", marginBottom:16,
+      boxShadow:"0 1px 8px #d4b89a11" }}>
+      <div style={{ fontSize:11, color:"#a8926f", letterSpacing:3, textTransform:"uppercase",
+        marginBottom:16, fontWeight:400, fontFamily:"'Lato',sans-serif" }}>{title}</div>
+      {children}
+    </div>
+  );
+}
+
+function ModalLabel({ children }) {
+  return (
+    <div style={{ fontSize:10, color:"#a8926f", letterSpacing:3, textTransform:"uppercase",
+      marginBottom:12, fontFamily:"'Lato',sans-serif", fontWeight:400 }}>{children}</div>
+  );
+}
+
+const taStyle = {
+  flex:1, borderRadius:14, border:"1.5px solid #e5ddd3",
+  padding:"11px 15px", fontSize:15,
+  color:"#3d2b1f", background:"#fff", resize:"none",
+  outline:"none", lineHeight:1.7, transition:"border-color 0.2s", width:"100%",
+};
+
+const navBtn = {
+  background:"none", border:"1px solid #ede8e0", borderRadius:"50%",
+  width:36, height:36, cursor:"pointer", fontSize:20, color:"#a8926f",
+  display:"flex", alignItems:"center", justifyContent:"center",
+  fontFamily:"inherit",
+};
+
+const editBtnStyle = {
+  width:"100%", padding:"13px", borderRadius:16, border:"1.5px solid #d4a96a",
+  background:"#fff9f2", color:"#a8926f", fontSize:15,
+  cursor:"pointer", transition:"background 0.2s", letterSpacing:1,
+};
